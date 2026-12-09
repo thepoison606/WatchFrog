@@ -36,6 +36,9 @@ CHUNK_SECONDS = 0.1
 PCM_CHANNELS = 2
 PCM_SAMPLE_BYTES = 2
 PCM_FRAME_BYTES = PCM_CHANNELS * PCM_SAMPLE_BYTES
+DEFAULT_SAMPLE_RATE = 48000
+DEFAULT_MP3_BITRATE_KBPS = 128
+MP3_BITRATES_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
 TELEGRAM_SEND_INTERVAL_SECONDS = 1.0
 TELEGRAM_MAX_AUDIO_BYTES = 49_000_000
 LOGGER = logging.getLogger("watchfrog")
@@ -126,6 +129,7 @@ class MonitorConfig:
     startup_message: bool
     ffmpeg_path: str
     sample_rate: int
+    audio_clip_bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBPS
 
 
 @dataclass(frozen=True)
@@ -185,6 +189,7 @@ class AudioClip:
     duration_seconds: float
     stream_name: str
     sample_rate: int
+    audio_clip_bitrate_kbps: int = DEFAULT_MP3_BITRATE_KBPS
 
 
 @dataclass(frozen=True)
@@ -371,7 +376,12 @@ def load_config(path: Path) -> AppConfig:
         audio_clip_max_outage_seconds = float(
             monitor_data.get("audio_clip_max_outage_seconds", 180.0)
         )
-        sample_rate = int(monitor_data.get("sample_rate", 8000))
+        sample_rate = int(monitor_data.get("sample_rate", DEFAULT_SAMPLE_RATE))
+        audio_clip_bitrate_kbps = monitor_data.get(
+            "audio_clip_bitrate_kbps", DEFAULT_MP3_BITRATE_KBPS
+        )
+        if type(audio_clip_bitrate_kbps) is not int or audio_clip_bitrate_kbps not in MP3_BITRATES_KBPS:
+            raise ValueError(f"audio_clip_bitrate_kbps must be one of {MP3_BITRATES_KBPS}.")
         timezone_name = str(monitor_data.get("timezone", "Europe/Berlin"))
         timezone = ZoneInfo(timezone_name)
     except ZoneInfoNotFoundError as exc:
@@ -526,6 +536,7 @@ def load_config(path: Path) -> AppConfig:
             startup_message=bool(monitor_data.get("startup_message", True)),
             ffmpeg_path=str(monitor_data.get("ffmpeg_path", "ffmpeg")),
             sample_rate=sample_rate,
+            audio_clip_bitrate_kbps=audio_clip_bitrate_kbps,
         ),
         telegram=TelegramConfig(bot_token=token, chat_id=chat_id),
         healthchecks=HealthchecksConfig(ping_url=healthchecks_url),
@@ -687,10 +698,14 @@ def encode_audio_clip(clip: AudioClip, ffmpeg_path: str) -> Path:
         str(PCM_CHANNELS),
         "-i",
         str(clip.pcm_path),
+        # MPEG-1 Layer III supports the full configured bitrate range.
+        # Legacy low-rate PCM is resampled for encoding, not for monitoring.
+        "-ar",
+        str(clip.sample_rate if clip.sample_rate in (32000, 44100, 48000) else DEFAULT_SAMPLE_RATE),
         "-codec:a",
         "libmp3lame",
         "-b:a",
-        "32k",
+        f"{clip.audio_clip_bitrate_kbps}k",
         str(output_path),
     ]
     result = subprocess.run(
@@ -1050,6 +1065,7 @@ class StreamState:
             duration_seconds=self._clip_duration_seconds,
             stream_name=self.name,
             sample_rate=self.config.sample_rate,
+            audio_clip_bitrate_kbps=self.config.audio_clip_bitrate_kbps,
         )
         self._clip_file = None
         self._clip_path = None

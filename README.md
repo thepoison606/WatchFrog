@@ -101,6 +101,8 @@ audio_clip_enabled = true
 audio_clip_pre_seconds = 10.0
 audio_clip_post_seconds = 5.0
 audio_clip_max_outage_seconds = 180.0
+sample_rate = 48000
+audio_clip_bitrate_kbps = 128
 ```
 
 - `silence_seconds`: duration of received silence before an alert
@@ -114,8 +116,12 @@ audio_clip_max_outage_seconds = 180.0
 - `audio_clip_post_seconds`: recovered audio included after sound returns
 - `audio_clip_max_outage_seconds`: maximum silence duration eligible for an
   audio attachment; the default is 180 seconds (3 minutes)
+- `sample_rate`: stereo PCM monitoring sample rate in Hz (default 48000)
+- `audio_clip_bitrate_kbps`: total stereo MP3 bitrate (default 128; supported MPEG-1 bitrates 32–320 kbps)
 
-Audio is decoded as stereo PCM (mono sources are upmixed), and the louder channel's RMS determines whether audio is present. This avoids phase cancellation during silence detection. Recovery MP3 clips retain stereo at the configured monitoring sample rate.
+Existing configurations with an explicit `sample_rate = 8000` retain that setting. Change it to `48000` for improved clip fidelity. Low-rate PCM is resampled to an MPEG-1-compatible rate for MP3 encoding; this cannot restore frequencies already lost during decoding.
+
+Audio is decoded as stereo PCM (mono sources are upmixed), and the louder channel's RMS determines whether audio is present. This avoids phase cancellation during silence detection. Recovery MP3 clips retain stereo; the encoder uses the configured monitoring sample rate when it is 32, 44.1 or 48 kHz, otherwise it resamples to 48 kHz.
 
 The regular recovery text notification is always sent when `notify_recovery`
 is enabled. For eligible received-silence outages, a separate MP3 follows. It

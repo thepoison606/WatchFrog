@@ -115,6 +115,26 @@ class HealthcheckTests(unittest.TestCase):
 
 
 class TelegramAudioTests(unittest.TestCase):
+    def test_encoder_uses_configured_bitrate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pcm = Path(directory) / "clip.pcm"
+            pcm.write_bytes(b"\x00" * 4)
+            pcm.with_suffix(".mp3").write_bytes(b"mp3")
+            for rate, output_rate in ((48000, 48000), (8000, 48000), (44100, 44100)):
+                with self.subTest(rate=rate):
+                    clip = watchfrog.AudioClip(
+                        pcm_path=pcm, duration_seconds=0.1,
+                        stream_name="Example", sample_rate=rate,
+                        audio_clip_bitrate_kbps=192,
+                    )
+                    with patch("watchfrog.subprocess.run") as run:
+                        run.return_value.returncode = 0
+                        watchfrog.encode_audio_clip(clip, "ffmpeg")
+                    args = run.call_args.args[0]
+                    self.assertEqual(args[args.index("-b:a") + 1], "192k")
+                    self.assertEqual(args[args.index("-ar") + 1], str(rate))
+                    self.assertEqual(args[args.index("-ar", args.index("-i")) + 1], str(output_rate))
+
     def test_audio_is_uploaded_as_multipart_mp3(self):
         class FakeResponse:
             def __enter__(self):
@@ -463,6 +483,25 @@ class ConfigTests(unittest.TestCase):
         self.assertFalse(config.telegram.enabled)
         self.assertTrue(config.monitor.audio_clip_enabled)
         self.assertEqual(config.monitor.audio_clip_max_outage_seconds, 180.0)
+        self.assertEqual(config.monitor.sample_rate, 48000)
+        self.assertEqual(config.monitor.audio_clip_bitrate_kbps, 128)
+
+    def test_audio_quality_defaults_and_overrides(self):
+        source = Path(__file__).parents[1] / "config.example.toml"
+        example = source.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_text(example.replace("sample_rate = 48000", "").replace("audio_clip_bitrate_kbps = 128", ""), encoding="utf-8")
+            config = watchfrog.load_config(path)
+            self.assertEqual(config.monitor.sample_rate, 48000)
+            self.assertEqual(config.monitor.audio_clip_bitrate_kbps, 128)
+            path.write_text(example.replace("sample_rate = 48000", "sample_rate = 8000").replace("audio_clip_bitrate_kbps = 128", "audio_clip_bitrate_kbps = 192"), encoding="utf-8")
+            config = watchfrog.load_config(path)
+            self.assertEqual(config.monitor.sample_rate, 8000)
+            self.assertEqual(config.monitor.audio_clip_bitrate_kbps, 192)
+            path.write_text(example.replace("audio_clip_bitrate_kbps = 128", "audio_clip_bitrate_kbps = 123"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "audio_clip_bitrate_kbps"):
+                watchfrog.load_config(path)
 
     def test_stream_overrides_inherit_defaults(self):
         source = Path(__file__).parents[1] / "config.example.toml"

@@ -27,7 +27,9 @@ timezone = "Europe/Berlin"
 notify_recovery = true
 startup_message = true
 ffmpeg_path = "ffmpeg"
-sample_rate = 8000
+sample_rate = 48000
+# Stereo MP3 bitrate in kbps (total across both channels).
+audio_clip_bitrate_kbps = 128
 
 [telegram]
 bot_token = "INSERT_BOT_TOKEN_HERE"
