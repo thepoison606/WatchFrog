@@ -1,6 +1,7 @@
 import asyncio
 import math
 import os
+import struct
 import tempfile
 import unittest
 from dataclasses import replace
@@ -62,12 +63,28 @@ def stream_config(
 
 class PcmTests(unittest.TestCase):
     def test_digital_silence(self):
-        self.assertEqual(watchfrog.pcm_dbfs(b"\x00\x00" * 800), -math.inf)
+        self.assertEqual(watchfrog.pcm_dbfs(b"\x00" * 3200), -math.inf)
 
     def test_known_level(self):
-        samples = (1000).to_bytes(2, "little", signed=True) * 800
+        samples = struct.pack("<hh", 1000, 1000) * 800
         expected = 20 * math.log10(1000 / 32768)
         self.assertAlmostEqual(watchfrog.pcm_dbfs(samples), expected, places=5)
+
+    def test_opposite_phase_channels_do_not_cancel(self):
+        samples = struct.pack("<hh", 1000, -1000) * 800
+        expected = 20 * math.log10(1000 / 32768)
+        self.assertAlmostEqual(watchfrog.pcm_dbfs(samples), expected, places=5)
+
+    def test_either_channel_can_prevent_silence(self):
+        expected = 20 * math.log10(1000 / 32768)
+        for left, right in ((1000, 0), (0, 1000)):
+            with self.subTest(left=left, right=right):
+                samples = struct.pack("<hh", left, right) * 800
+                self.assertAlmostEqual(watchfrog.pcm_dbfs(samples), expected, places=5)
+
+    def test_incomplete_stereo_frame_is_rejected(self):
+        with self.assertRaises(ValueError):
+            watchfrog.pcm_dbfs(struct.pack("<h", 1000))
 
 
 class HealthcheckTests(unittest.TestCase):
@@ -302,9 +319,9 @@ class StreamStateTests(unittest.TestCase):
             config,
             notifier,
         )
-        sound_before = b"A" * 1600
-        silence = b"B" * 1600
-        sound_after = b"C" * 1600
+        sound_before = b"A" * 3200
+        silence = b"B" * 3200
+        sound_after = b"C" * 3200
         state.observe_sound(0.1, sound_before)
         state.observe_sound(0.1, sound_before)
         state.observe_silence(0.1, silence)

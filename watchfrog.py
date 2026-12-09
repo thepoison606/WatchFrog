@@ -33,6 +33,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 APP_NAME = "WatchFrog"
 CHUNK_SECONDS = 0.1
+PCM_CHANNELS = 2
+PCM_SAMPLE_BYTES = 2
+PCM_FRAME_BYTES = PCM_CHANNELS * PCM_SAMPLE_BYTES
 TELEGRAM_SEND_INTERVAL_SECONDS = 1.0
 TELEGRAM_MAX_AUDIO_BYTES = 49_000_000
 LOGGER = logging.getLogger("watchfrog")
@@ -681,13 +684,13 @@ def encode_audio_clip(clip: AudioClip, ffmpeg_path: str) -> Path:
         "-ar",
         str(clip.sample_rate),
         "-ac",
-        "1",
+        str(PCM_CHANNELS),
         "-i",
         str(clip.pcm_path),
         "-codec:a",
         "libmp3lame",
         "-b:a",
-        "24k",
+        "32k",
         str(output_path),
     ]
     result = subprocess.run(
@@ -1002,7 +1005,7 @@ class StreamState:
             for chunk in self._pre_roll:
                 handle.write(chunk)
                 self._clip_duration_seconds += len(chunk) / (
-                    self.config.sample_rate * 2
+                    self.config.sample_rate * PCM_FRAME_BYTES
                 )
         except OSError as exc:
             LOGGER.error("%s: could not start audio clip: %s", self.name, exc)
@@ -1202,9 +1205,17 @@ def pcm_dbfs(chunk: bytes) -> float:
     samples.frombytes(chunk)
     if sys.byteorder != "little":
         samples.byteswap()
+    # Measure each channel independently; opposite phases must not cancel.
+    # A stream is silent only when every channel is below the threshold.
     if not samples:
         return -math.inf
-    mean_square = sum(sample * sample for sample in samples) / len(samples)
+    if len(samples) % PCM_CHANNELS:
+        raise ValueError("Incomplete PCM frame")
+    frames = len(samples) // PCM_CHANNELS
+    mean_square = max(
+        sum(sample * sample for sample in samples[channel::PCM_CHANNELS]) / frames
+        for channel in range(PCM_CHANNELS)
+    )
     if mean_square <= 0:
         return -math.inf
     rms = math.sqrt(mean_square)
@@ -1264,7 +1275,7 @@ async def decode_stream_once(
         "0:a:0",
         "-vn",
         "-ac",
-        "1",
+        str(PCM_CHANNELS),
         "-ar",
         str(config.sample_rate),
         "-f",
@@ -1283,7 +1294,9 @@ async def decode_stream_once(
         name=f"{stream.name}-ffmpeg-stderr",
     )
 
-    bytes_per_chunk = round(config.sample_rate * 2 * CHUNK_SECONDS)
+    frames_per_chunk = round(config.sample_rate * CHUNK_SECONDS)
+    bytes_per_chunk = frames_per_chunk * PCM_FRAME_BYTES
+    chunk_duration = frames_per_chunk / config.sample_rate
     buffer = bytearray()
     last_output_mono = time.monotonic()
     stall_restart_seconds = max(5.0, stream.silence_seconds + 2.0)
@@ -1314,9 +1327,9 @@ async def decode_stream_once(
                 del buffer[:bytes_per_chunk]
                 level = pcm_dbfs(chunk)
                 if level > config.silence_threshold_db:
-                    state.observe_sound(CHUNK_SECONDS, chunk)
+                    state.observe_sound(chunk_duration, chunk)
                 else:
-                    state.observe_silence(CHUNK_SECONDS, chunk)
+                    state.observe_silence(chunk_duration, chunk)
         if not stop_event.is_set():
             return_code = await process.wait()
             raise RuntimeError(f"ffmpeg exited with code {return_code}")
