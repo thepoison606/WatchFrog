@@ -106,7 +106,7 @@ audio_clip_max_outage_seconds = 180.0
 - `silence_seconds`: duration of received silence before an alert
 - `reception_outage_seconds`: duration without received audio before a separate
   reception-outage alert; defaults to 600 seconds (10 minutes)
-- `silence_threshold_db`: RMS level threshold in dBFS
+- `silence_threshold_db`: per-channel RMS level threshold in dBFS; both channels must be below it for silence
 - `recovery_seconds`: duration of audible audio before a recovery notification
 - `reconnect_delay_seconds`: delay before a new connection attempt
 - `audio_clip_enabled`: attach an MP3 after a received-silence recovery
@@ -114,6 +114,8 @@ audio_clip_max_outage_seconds = 180.0
 - `audio_clip_post_seconds`: recovered audio included after sound returns
 - `audio_clip_max_outage_seconds`: maximum silence duration eligible for an
   audio attachment; the default is 180 seconds (3 minutes)
+
+Audio is decoded as stereo PCM (mono sources are upmixed), and the louder channel's RMS determines whether audio is present. This avoids phase cancellation during silence detection. Recovery MP3 clips retain stereo at the configured monitoring sample rate.
 
 The regular recovery text notification is always sent when `notify_recovery`
 is enabled. For eligible received-silence outages, a separate MP3 follows. It
